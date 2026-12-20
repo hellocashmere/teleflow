@@ -10,6 +10,7 @@
 - [Installation](#installation)
 - [Getting Started](#getting-started)
 - [Context](#context)
+- [Messages](#messages)
 - [License](#license)
 
 ## Overview
@@ -26,20 +27,15 @@ go get github.com/hellocashmere/teleflow
 
 ## Getting Started
 
-The following bot collects a destination and traveler count in two steps:
+This bot asks for a name and replies with a greeting:
 
 ```go
 package main
 
 import (
 	"context"
-	"fmt"
 	"log"
 	"os"
-	"os/signal"
-	"strconv"
-	"strings"
-	"syscall"
 	"time"
 
 	"github.com/hellocashmere/teleflow"
@@ -48,13 +44,6 @@ import (
 )
 
 func main() {
-	ctx, stop := signal.NotifyContext(
-		context.Background(),
-		os.Interrupt,
-		syscall.SIGTERM,
-	)
-	defer stop()
-
 	pref := tele.Settings{
 		Token:  os.Getenv("TOKEN"),
 		Poller: &tele.LongPoller{Timeout: 10 * time.Second},
@@ -68,98 +57,39 @@ func main() {
 	bus := teleflow.NewBus(storage.NewMemory())
 
 	bot.Handle(tele.OnText, bus.Handle)
-	bot.Handle("/trip", TripHandler(ctx, bus))
-
-	go func() {
-		<-ctx.Done()
-		bot.Stop()
-	}()
-
-	log.Println("telegram bot started successfully")
+	bot.Handle("/hello", GreetingHandler(context.Background(), bus))
 	bot.Start()
 }
 
-func TripHandler(ctx context.Context, bus teleflow.Bus) tele.HandlerFunc {
-	trip := bus.NewFlow(teleflow.FlowConfig{
-		Name:        "trip",
-		Version:     1,
-		IdleTimeout: 15 * time.Minute,
-	})
-
-	trip.Step(
-		"destination",
-		tele.OnText,
-		func(c tele.Context) error {
-			return c.Send("Where do you want to go?")
+func GreetingHandler(ctx context.Context, bus teleflow.Bus) tele.HandlerFunc {
+	flow := bus.NewFlow(teleflow.FlowConfig{Name: "greeting", Version: 1})
+	flow.Step("greeting", tele.OnText,
+		func(c tele.Context, _ teleflow.Context) error {
+			return c.Send("What's your name?")
 		},
 		func(c tele.Context, fc teleflow.Context) (teleflow.StepResult, error) {
-			destination := strings.TrimSpace(c.Text())
-			if destination == "" {
-				return fc.Stay(), c.Send("Please enter a destination.")
-			}
-
-			if err := fc.SetString("destination", destination); err != nil {
-				return fc.Stay(), err
-			}
-
-			return fc.Next(), nil
-		},
-	)
-
-	trip.Step(
-		"travelers",
-		tele.OnText,
-		func(c tele.Context) error {
-			return c.Send("How many people are traveling?")
-		},
-		func(c tele.Context, fc teleflow.Context) (teleflow.StepResult, error) {
-			travelers, err := strconv.Atoi(strings.TrimSpace(c.Text()))
-			if err != nil || travelers < 1 {
-				return fc.Stay(), c.Send("Please enter a positive whole number.")
-			}
-
-			if err := fc.SetInt("travelers", travelers); err != nil {
-				return fc.Stay(), err
-			}
-
-			destination, _ := fc.GetString("destination")
-			if err := c.Send(fmt.Sprintf(
-				"Trip to %s saved for %d travelers.",
-				destination,
-				travelers,
-			)); err != nil {
-				return fc.Stay(), err
-			}
-
-			return fc.Next(), nil
+			return fc.Next(), c.Send("Hello, " + c.Text() + "!")
 		},
 	)
 
 	return func(c tele.Context) error {
-		if err := trip.Build(); err != nil {
-			return fmt.Errorf("build trip flow: %w", err)
+		if err := flow.Build(); err != nil {
+			return err
 		}
-
-		return bus.Start(ctx, c, trip)
+		return bus.Start(ctx, c, flow)
 	}
 }
 ```
 
-`bus.Handle` receives updates for active flows using a background context.
-The command handler builds the flow definition before calling `Start`.
-`Start` creates a session when none exists, resumes a pending step-entry callback, or leaves an active session unchanged.
-Returning `Next` from the final step completes the flow and removes its stored state.
-
-Register `bus.Handle` for every Telebot event used by the steps.
-For example, an inline-button flow also needs `bot.Handle(tele.OnCallback, bus.Handle)`.
+`bus.Handle` routes updates for active flows. Register it for each Telebot event used by the steps. `Start` creates a session or resumes its pending step-entry callback.
 
 ## Context
 
-Step callbacks work with two different contexts:
+`Step` callbacks use `tele.Context` for the Telegram update and `teleflow.Context` for flow state. Both its begin and handle callbacks receive the flow context.
+`StepContext` callbacks also receive the standard library `context.Context` for cancellation and deadlines; its begin callback does not receive the flow context.
 
 - `tele.Context` contains the current Telegram update and methods such as `Send`, `Edit`, `Text`, `Message`, and `Callback`.
-- `teleflow.Context` contains the current flow state, typed data, metadata, and transition methods.
-- `teleflow.MessageContext` extends the flow context with methods for a bot message retained across updates.
+- `teleflow.Context` contains the current flow state, typed data, transition methods, and operations on a bot message retained across updates.
 
 Use `teleflow.Context` to pass data between steps:
 
@@ -190,7 +120,7 @@ Its data changes are persisted only when the callback returns a valid transition
 
 The standard library `context.Context` controls cancellation and deadlines for storage operations and context-aware callbacks.
 It is accepted by `Bus.Start`, `Bus.HandleCtx`, and `Bus.Cancel`, and passed to storage methods.
-Callbacks registered with `Flow.StepContext` or `Flow.StepMessageContext` receive it; callbacks registered with `Flow.Step` do not.
+Callbacks registered with `Flow.StepContext` receive it; callbacks registered with `Flow.Step` do not.
 Use `Bus.HandleCtx(ctx)` instead of `Bus.Handle` when update handling must observe cancellation or deadlines:
 
 ```go
@@ -223,18 +153,18 @@ flow.StepContext(
 )
 ```
 
-## Editing a flow message
+## Messages
 
-Use `StepMessageContext` when a later update must edit a bot message shown earlier in the flow:
+The begin callback of `Step` can create or edit the flow message using the same `teleflow.Context` as its handle callback:
 
 ```go
-flow.StepMessageContext(
+flow.Step(
 	"link",
 	tele.OnText,
-	func(_ context.Context, c tele.Context, fc teleflow.MessageContext) error {
+	func(c tele.Context, fc teleflow.Context) error {
 		return fc.EditOrSend(c, "Send me a link.")
 	},
-	func(_ context.Context, c tele.Context, fc teleflow.MessageContext) (teleflow.StepResult, error) {
+	func(c tele.Context, fc teleflow.Context) (teleflow.StepResult, error) {
 		link := c.Text()
 		if err := c.Delete(); err != nil {
 			return fc.Stay(), err
@@ -248,7 +178,7 @@ flow.StepMessageContext(
 
 `Send` and `Reply` make their new message the flow's remembered message. `SendAlbum` returns its messages without changing that target. `EditCaption` explicitly edits a caption, `EditOrReply` replies when no message is remembered, and `DeleteMessage` removes the remembered message. Telegram edit failures are returned without sending a replacement message.
 
-The message ID and media kind are persisted with the session. A send that succeeds just before a storage failure can be repeated when the pending begin callback is retried.
+The message ID and caption flag are persisted with the session. A send that succeeds just before a storage failure can be repeated when the pending begin callback is retried.
 
 ## License
 

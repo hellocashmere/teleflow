@@ -7,6 +7,8 @@ import (
 	"math"
 	"strconv"
 	"time"
+
+	tele "gopkg.in/telebot.v4"
 )
 
 var (
@@ -14,11 +16,45 @@ var (
 	ErrInvalidValue = errors.New("flow: invalid value")
 )
 
-// Context exposes session data and transition operations during one step handler call.
+// Context exposes session data, transitions, and message operations during one step callback.
 //
+// Message operations use the supplied [tele.Context] for the bot and current update.
+// A successful send or edit is visible in Telegram before the updated session state is persisted.
 // Data changes are persisted only after the handler returns a valid transition without an error and the state write succeeds.
-// Setters and Delete return ErrDataKeyEmpty when given an empty key.
+// Setters and [Context.Delete] return [ErrDataKeyEmpty] when given an empty key.
 type Context interface {
+	// Send sends a message to the current recipient and remembers it as the flow message.
+	Send(tele.Context, interface{}, ...interface{}) error
+
+	// Reply replies to the current update's message and remembers the reply.
+	// It returns [tele.ErrBadContext] if the update has no message.
+	Reply(tele.Context, interface{}, ...interface{}) error
+
+	// Edit edits the remembered message, even when the current update is a different message.
+	// A string edits the caption of captioned media. It returns [ErrNoFlowMessage]
+	// if no message is remembered.
+	Edit(tele.Context, interface{}, ...interface{}) error
+
+	// EditCaption edits the remembered message's caption.
+	// It returns [ErrNoFlowMessage] if no message is remembered.
+	EditCaption(tele.Context, string, ...interface{}) error
+
+	// EditOrSend edits the remembered message. If none exists, it edits and remembers
+	// the callback or inline message, or sends and remembers a new message for other updates.
+	// An edit failure does not trigger a send.
+	EditOrSend(tele.Context, interface{}, ...interface{}) error
+
+	// EditOrReply edits the remembered message or replies to the current update
+	// and remembers the reply when no message is remembered.
+	EditOrReply(tele.Context, interface{}, ...interface{}) error
+
+	// SendAlbum sends an album without changing the remembered message.
+	SendAlbum(tele.Context, tele.Album, ...interface{}) ([]tele.Message, error)
+
+	// DeleteMessage deletes the remembered message and clears it from the flow state.
+	// It returns [ErrNoFlowMessage] if no message is remembered.
+	DeleteMessage(tele.Context) error
+
 	// SetString stores a string under the key.
 	SetString(string, string) error
 
@@ -35,19 +71,21 @@ type Context interface {
 	SetInt64(string, int64) error
 
 	// SetFloat32 stores a finite float32 value normalized to float64.
+	// It returns [ErrInvalidValue] for NaN or infinity.
 	SetFloat32(string, float32) error
 
 	// SetFloat64 stores a finite float64 under the key.
+	// It returns [ErrInvalidValue] for NaN or infinity.
 	SetFloat64(string, float64) error
 
-	// SetDuration stores a time.Duration as an int64 nanosecond count.
+	// SetDuration stores a [time.Duration] as an int64 nanosecond count.
 	SetDuration(string, time.Duration) error
 
-	// SetTime stores a time.Time in RFC3339Nano format.
+	// SetTime stores a [time.Time] in RFC3339Nano format.
 	SetTime(string, time.Time) error
 
 	// Delete removes the value stored under the key.
-	// It returns ErrDataKeyEmpty for an empty key and succeeds when the key is absent.
+	// It returns [ErrDataKeyEmpty] for an empty key and succeeds when the key is absent.
 	Delete(string) error
 
 	// Has reports whether the key exists in the current flow data.
@@ -101,7 +139,7 @@ type Context interface {
 	Back() StepResult
 
 	// Go requests the named step.
-	// Handling returns ErrTargetStepNotFound when the flow has no step with that name.
+	// Handling returns [ErrTargetStepNotFound] when the flow has no step with that name.
 	Go(string) StepResult
 
 	// Stay requests no step change.
@@ -109,7 +147,7 @@ type Context interface {
 	Stay() StepResult
 }
 
-// nativeContext implements Context.
+// nativeContext implements [Context].
 type nativeContext struct {
 	state   *runtimeState
 	current string
@@ -118,45 +156,39 @@ type nativeContext struct {
 	target  string
 }
 
-func (c *nativeContext) set(k string, value any) error {
-	if k == "" {
-		return ErrDataKeyEmpty
-	}
-	encoded, err := json.Marshal(value)
-	if err != nil {
-		return fmt.Errorf("%w: %w", ErrInvalidValue, err)
-	}
-	if c.state.Data == nil {
-		c.state.Data = make(map[string]json.RawMessage)
-	}
-	c.state.Data[k] = encoded
-	return nil
-}
-
-func (c *nativeContext) SetString(k, value string) error {
+// SetString stores value under k. It returns [ErrDataKeyEmpty] when k is empty.
+func (c *nativeContext) SetString(k string, value string) error {
 	return c.set(k, value)
 }
 
+// SetBool stores value under k. It returns [ErrDataKeyEmpty] when k is empty.
 func (c *nativeContext) SetBool(k string, value bool) error {
 	return c.set(k, value)
 }
 
+// SetInt stores value under k as an int64. It returns [ErrDataKeyEmpty] when k is empty.
 func (c *nativeContext) SetInt(k string, value int) error {
 	return c.SetInt64(k, int64(value))
 }
 
+// SetInt32 stores value under k as an int64. It returns [ErrDataKeyEmpty] when k is empty.
 func (c *nativeContext) SetInt32(k string, value int32) error {
 	return c.SetInt64(k, int64(value))
 }
 
+// SetInt64 stores value under k. It returns [ErrDataKeyEmpty] when k is empty.
 func (c *nativeContext) SetInt64(k string, value int64) error {
 	return c.set(k, value)
 }
 
+// SetFloat32 stores value under k as a float64. It returns [ErrDataKeyEmpty] when k is empty
+// and [ErrInvalidValue] when value is NaN or infinite.
 func (c *nativeContext) SetFloat32(k string, value float32) error {
 	return c.SetFloat64(k, float64(value))
 }
 
+// SetFloat64 stores value under k. It returns [ErrDataKeyEmpty] when k is empty
+// and [ErrInvalidValue] when value is NaN or infinite.
 func (c *nativeContext) SetFloat64(k string, value float64) error {
 	if math.IsNaN(value) || math.IsInf(value, 0) {
 		return ErrInvalidValue
@@ -164,14 +196,20 @@ func (c *nativeContext) SetFloat64(k string, value float64) error {
 	return c.set(k, value)
 }
 
+// SetDuration stores value under k as an int64 nanosecond count.
+// It returns [ErrDataKeyEmpty] when k is empty.
 func (c *nativeContext) SetDuration(k string, value time.Duration) error {
 	return c.SetInt64(k, int64(value))
 }
 
+// SetTime stores value under k in RFC3339Nano format.
+// It returns [ErrDataKeyEmpty] when k is empty.
 func (c *nativeContext) SetTime(k string, value time.Time) error {
 	return c.SetString(k, value.Format(time.RFC3339Nano))
 }
 
+// Delete removes the value stored under k. It returns [ErrDataKeyEmpty] when k is empty
+// and succeeds when the key is absent.
 func (c *nativeContext) Delete(k string) error {
 	if k == "" {
 		return ErrDataKeyEmpty
@@ -180,23 +218,28 @@ func (c *nativeContext) Delete(k string) error {
 	return nil
 }
 
+// Has reports whether k exists in the flow data.
 func (c *nativeContext) Has(k string) bool {
 	_, ok := c.state.Data[k]
 	return ok
 }
 
+// GetString returns the string stored under k and reports whether it exists with that type.
 func (c *nativeContext) GetString(k string) (string, bool) {
 	var value string
 	ok := c.decode(k, &value)
 	return value, ok
 }
 
+// GetBool returns the boolean stored under k and reports whether it exists with that type.
 func (c *nativeContext) GetBool(k string) (bool, bool) {
 	var value bool
 	ok := c.decode(k, &value)
 	return value, ok
 }
 
+// GetInt returns the integer stored under k if it fits in an int.
+// It reports false when the key is absent, has another type, or the value is out of range.
 func (c *nativeContext) GetInt(k string) (int, bool) {
 	value, ok := c.GetInt64(k)
 	if !ok {
@@ -208,6 +251,8 @@ func (c *nativeContext) GetInt(k string) (int, bool) {
 	return int(value), true
 }
 
+// GetInt32 returns the integer stored under k if it fits in an int32.
+// It reports false when the key is absent, has another type, or the value is out of range.
 func (c *nativeContext) GetInt32(k string) (int32, bool) {
 	value, ok := c.GetInt64(k)
 	if !ok || value < math.MinInt32 || value > math.MaxInt32 {
@@ -216,12 +261,16 @@ func (c *nativeContext) GetInt32(k string) (int32, bool) {
 	return int32(value), true
 }
 
+// GetInt64 returns the int64 stored under k and reports whether it exists with that type.
 func (c *nativeContext) GetInt64(k string) (int64, bool) {
 	var value int64
 	ok := c.decode(k, &value)
 	return value, ok
 }
 
+// GetFloat32 returns the number stored under k if it converts to a finite float32
+// without overflow or underflow. It reports false when the key is absent, has another
+// type, or the value is out of range.
 func (c *nativeContext) GetFloat32(k string) (float32, bool) {
 	value, ok := c.GetFloat64(k)
 	if !ok || value < -math.MaxFloat32 || value > math.MaxFloat32 {
@@ -234,6 +283,7 @@ func (c *nativeContext) GetFloat32(k string) (float32, bool) {
 	return converted, true
 }
 
+// GetFloat64 returns the float64 stored under k and reports whether it exists with that type.
 func (c *nativeContext) GetFloat64(k string) (float64, bool) {
 	var value float64
 	ok := c.decode(k, &value)
@@ -248,6 +298,7 @@ func (c *nativeContext) decode(k string, dst any) bool {
 	return json.Unmarshal(value, dst) == nil
 }
 
+// GetDuration returns the duration stored under k and reports whether it exists as an int64.
 func (c *nativeContext) GetDuration(k string) (time.Duration, bool) {
 	value, ok := c.GetInt64(k)
 	return time.Duration(value), ok
@@ -303,4 +354,24 @@ func (c *nativeContext) Go(step string) StepResult {
 // Stay keeps the current step.
 func (c *nativeContext) Stay() StepResult {
 	return stepStay
+}
+
+// set encodes value as JSON and stores it under k.
+// It returns [ErrDataKeyEmpty] when k is empty and [ErrInvalidValue] when value cannot be encoded.
+func (c *nativeContext) set(k string, value any) error {
+	if k == "" {
+		return ErrDataKeyEmpty
+	}
+
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalidValue, err)
+	}
+
+	if c.state.Data == nil {
+		c.state.Data = make(map[string]json.RawMessage)
+	}
+
+	c.state.Data[k] = encoded
+	return nil
 }

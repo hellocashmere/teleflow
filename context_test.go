@@ -5,6 +5,7 @@ import (
 	"errors"
 	"math"
 	"reflect"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -362,6 +363,35 @@ func TestGetInt32Range(t *testing.T) {
 	}
 }
 
+func TestGetIntMissing(t *testing.T) {
+	t.Parallel()
+
+	ctx := &nativeContext{state: &runtimeState{}}
+	if got, ok := ctx.GetInt("missing"); ok || got != 0 {
+		t.Fatalf("GetInt() = %d, %t, want 0, false", got, ok)
+	}
+}
+
+func TestGetIntRange(t *testing.T) {
+	t.Parallel()
+
+	ctx := &nativeContext{state: &runtimeState{}}
+	wantValue := int64(math.MaxInt32) + 1
+	if err := ctx.SetInt64("value", wantValue); err != nil {
+		t.Fatalf("SetInt64() error = %v", err)
+	}
+	got, ok := ctx.GetInt("value")
+	if strconv.IntSize == 32 {
+		if ok || got != 0 {
+			t.Fatalf("GetInt() = %d, %t, want 0, false on 32-bit", got, ok)
+		}
+		return
+	}
+	if !ok || int64(got) != wantValue {
+		t.Fatalf("GetInt() = %d, %t, want %d, true", got, ok, wantValue)
+	}
+}
+
 func TestGetFloat32Range(t *testing.T) {
 	t.Parallel()
 
@@ -437,6 +467,15 @@ func TestGetTimeRejectsInvalidValue(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, tt.test)
+	}
+}
+
+func TestGetTimeMissing(t *testing.T) {
+	t.Parallel()
+
+	ctx := &nativeContext{state: &runtimeState{}}
+	if got, ok := ctx.GetTime("missing"); ok || !got.IsZero() {
+		t.Fatalf("GetTime() = %v, %t, want zero, false", got, ok)
 	}
 }
 

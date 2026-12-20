@@ -173,6 +173,32 @@ func TestGet(t *testing.T) {
 	}
 }
 
+func TestGetRemovesExpiredRecord(t *testing.T) {
+	t.Parallel()
+
+	store := &Memory{}
+	expired := &raw{value: []byte("expired"), expiresAt: time.Now().Add(-time.Second)}
+	store.data.Store("user", expired)
+
+	if got, err := store.Get(t.Context(), "user"); !errors.Is(err, ErrKeyNotFound) || got != nil {
+		t.Fatalf("Get() = %q, %v, want nil, %v", got, err, ErrKeyNotFound)
+	}
+	if _, ok := store.data.Load("user"); ok {
+		t.Fatal("expired record remains in storage")
+	}
+}
+
+func TestStartTimerAfterRemoval(t *testing.T) {
+	t.Parallel()
+
+	value := &raw{}
+	value.stopTimer()
+	value.startTimer(&Memory{}, "user", time.Minute)
+	if value.timer != nil {
+		t.Fatal("startTimer() started a timer for a removed record")
+	}
+}
+
 func TestSet(t *testing.T) {
 	t.Parallel()
 

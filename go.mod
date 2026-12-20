@@ -2,4 +2,4 @@ module github.com/hellocashmere/teleflow
 
 go 1.27.1
 
-require gopkg.in/telebot.v4 v4.0.0-beta.5
+require gopkg.in/telebot.v4 v4.0.1

@@ -49,7 +49,7 @@ type Bus interface {
 	//
 	// The flow must have been created by this Bus and successfully built.
 	// If a session already exists, Start resumes the stored session's pending begin callback and otherwise leaves it unchanged.
-	// An expired session is removed and reported as ErrExpired.
+	// An expired session is removed and reported as [ErrExpired].
 	//
 	// Example:
 	//
@@ -112,7 +112,7 @@ type keyedLock struct {
 
 // NewBus creates a flow bus backed by store.
 //
-// A nil store is accepted, but session operations then return ErrStorageNil.
+// A nil store is accepted, but session operations then return [ErrStorageNil].
 //
 // The bus serializes updates for each session within this Bus instance.
 // Other Bus instances are not coordinated, even when they share a store.
@@ -160,7 +160,7 @@ func (b *bus) register(f *Flow) error {
 // Start creates a session for a flow created and built by this Bus.
 //
 // If a session already exists, Start retries the stored session's pending begin callback and otherwise leaves it unchanged.
-// An expired session is removed and reported as ErrExpired.
+// An expired session is removed and reported as [ErrExpired].
 func (b *bus) Start(ctx context.Context, c tele.Context, f *Flow) error {
 	if b.store == nil {
 		return ErrStorageNil
@@ -309,9 +309,6 @@ func (b *bus) handle(ctx context.Context, c tele.Context) error {
 	}
 
 	step := f.step(state.CurrentStep)
-	if step == nil {
-		return fmt.Errorf("flow: step %q not found", state.CurrentStep)
-	}
 
 	if event != step.on {
 		return nil
@@ -325,12 +322,7 @@ func (b *bus) handle(ctx context.Context, c tele.Context) error {
 		canBack: len(working.History) > 1,
 	}
 
-	var result StepResult
-	if step.handleMessage != nil {
-		result, err = step.handleMessage(ctx, c, &nativeMessageContext{nativeContext: fc})
-	} else if step.handle != nil {
-		result, err = step.handle(ctx, c, fc)
-	}
+	result, err := step.handle(ctx, c, fc)
 	if err != nil {
 		return fmt.Errorf("flow: step %q: %w", state.CurrentStep, err)
 	}
@@ -424,19 +416,15 @@ func (b *bus) resumeBegin(
 	f *Flow,
 ) error {
 	step := f.step(state.CurrentStep)
-	if step == nil {
-		return fmt.Errorf("flow: step %q not found", state.CurrentStep)
-	}
 
 	if step.begin != nil {
-		err := step.begin(ctx, c)
-		if err != nil {
-			return fmt.Errorf("flow: begin step %q: %w", state.CurrentStep, err)
+		fc := &nativeContext{
+			state:   state,
+			current: state.CurrentStep,
+			depth:   len(state.History),
+			canBack: len(state.History) > 1,
 		}
-	}
-	if step.beginMessage != nil {
-		fc := &nativeMessageContext{nativeContext: &nativeContext{state: state}}
-		if err := step.beginMessage(ctx, c, fc); err != nil {
+		if err := step.begin(ctx, c, fc); err != nil {
 			return fmt.Errorf("flow: begin step %q: %w", state.CurrentStep, err)
 		}
 	}
@@ -629,7 +617,7 @@ func (b *bus) currentTime() time.Time {
 }
 
 // sessionKey identifies a session by sender and, when available, chat and message thread.
-// It returns ErrContextNoSender when the context or sender is missing.
+// It returns [ErrContextNoSender] when the context or sender is missing.
 func sessionKey(c tele.Context) (string, error) {
 	if c == nil || c.Sender() == nil {
 		return "", ErrContextNoSender

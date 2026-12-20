@@ -233,6 +233,19 @@ func TestDecodeRuntime(t *testing.T) {
 			}),
 			wantErr: ErrInvalidRuntimeState,
 		},
+		{
+			name: "message_without_address",
+			value: marshalRuntimeForTest(t, runtimeState{
+				FlowName:     "signup",
+				FlowVersion:  1,
+				CurrentStep:  "name",
+				History:      []string{"name"},
+				StartedAt:    now,
+				LastActivity: now,
+				Message:      &Message{},
+			}),
+			wantErr: ErrInvalidRuntimeState,
+		},
 	}
 
 	for _, tt := range tests {
@@ -306,7 +319,10 @@ func TestStep(t *testing.T) {
 				flow.Step(
 					"name",
 					tele.OnText,
-					func(c tele.Context) error {
+					func(c tele.Context, fc Context) error {
+						if fc == nil {
+							t.Fatal("begin() did not receive flow context")
+						}
 						beginCalled = true
 						return nil
 					},
@@ -320,7 +336,7 @@ func TestStep(t *testing.T) {
 				ctx := &nativeContext{
 					state: &runtimeState{},
 				}
-				if err := step.begin(context.Background(), nil); err != nil {
+				if err := step.begin(context.Background(), nil, ctx); err != nil {
 					t.Fatalf("begin() error = %v", err)
 				}
 				result, err := step.handle(context.Background(), nil, ctx)
@@ -381,7 +397,7 @@ func TestStepContext(t *testing.T) {
 				flowCtx := &nativeContext{
 					state: &runtimeState{},
 				}
-				if err := step.begin(callbackCtx, nil); err != nil {
+				if err := step.begin(callbackCtx, nil, nil); err != nil {
 					t.Fatalf("begin() error = %v", err)
 				}
 				result, err := step.handle(callbackCtx, nil, flowCtx)

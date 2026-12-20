@@ -30,7 +30,7 @@ func NewMemory() Storage {
 
 // Get returns an independent copy of the value associated with key.
 //
-// It returns ErrKeyNotFound when the key is missing or expired.
+// It returns [ErrKeyNotFound] when the key is missing or expired.
 // If ctx is already done, Get returns ctx.Err without reading storage.
 func (m *Memory) Get(ctx context.Context, key string) ([]byte, error) {
 	if err := ctx.Err(); err != nil {

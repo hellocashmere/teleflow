@@ -12,10 +12,10 @@ import (
 )
 
 const (
-	// DefaultIdleTimeout is the maximum session inactivity when FlowConfig.IdleTimeout is zero.
+	// DefaultIdleTimeout is the maximum session inactivity when [FlowConfig.IdleTimeout] is zero.
 	DefaultIdleTimeout = 24 * time.Hour
 
-	// DefaultHistoryLimit is the retained step count when FlowConfig.HistoryLimit is zero.
+	// DefaultHistoryLimit is the retained step count when [FlowConfig.HistoryLimit] is zero.
 	DefaultHistoryLimit = 64
 
 	// MaxRuntimeStateSize is the largest serialized session state that teleflow reads or writes.
@@ -81,7 +81,7 @@ type runtimeState struct {
 	LastActivity time.Time                  `json:"last_activity"`
 	LastUpdateID int                        `json:"last_update_id,omitempty"`
 	PendingBegin bool                       `json:"pending_begin,omitempty"`
-	Message      *flowMessage               `json:"message,omitempty"`
+	Message      *Message                   `json:"message,omitempty"`
 }
 
 func cloneRuntime(src *runtimeState) *runtimeState {
@@ -137,18 +137,7 @@ func decodeRuntime(value []byte) (*runtimeState, error) {
 		state.Data = make(map[string]json.RawMessage)
 	}
 	if state.Message != nil {
-		if state.Message.ID == "" {
-			return nil, ErrInvalidRuntimeState
-		}
-		switch state.Message.Kind {
-		case messageKindText, messageKindCaption, messageKindOther:
-		default:
-			return nil, ErrInvalidRuntimeState
-		}
-	}
-
-	for _, value := range state.Data {
-		if !json.Valid(value) {
+		if state.Message.MessageID == "" {
 			return nil, ErrInvalidRuntimeState
 		}
 	}
@@ -168,6 +157,8 @@ func (f *Flow) Version() uint {
 
 // Step appends a named step that handles event.
 //
+// Both callbacks receive the flow context. The begin callback can update
+// session data or manage the flow message before the first matching event.
 // The begin callback is optional, but handle must not be nil when the flow is built.
 // Calls made after a successful Build are ignored.
 func (f *Flow) Step(
@@ -176,10 +167,10 @@ func (f *Flow) Step(
 	begin BeginFunc,
 	handle HandleFunc,
 ) {
-	var beginContext BeginContextFunc
+	var beginContext func(context.Context, tele.Context, Context) error
 	if begin != nil {
-		beginContext = func(_ context.Context, c tele.Context) error {
-			return begin(c)
+		beginContext = func(_ context.Context, c tele.Context, flowContext Context) error {
+			return begin(c, flowContext)
 		}
 	}
 
@@ -195,6 +186,7 @@ func (f *Flow) Step(
 
 // StepContext appends a named step whose callbacks receive the operation context.
 //
+// Its begin callback does not receive the flow context; use [Flow.Step] when it needs one.
 // The begin callback is optional, but handle must not be nil when the flow is built.
 // Calls made after a successful Build are ignored.
 func (f *Flow) StepContext(
@@ -203,34 +195,19 @@ func (f *Flow) StepContext(
 	begin BeginContextFunc,
 	handle HandleContextFunc,
 ) {
-	f.addStep(name, event, begin, handle)
-}
-
-// StepMessageContext adds a step whose begin and handle callbacks can manage a flow message.
-// Existing Step and StepContext callbacks remain unchanged.
-func (f *Flow) StepMessageContext(
-	name string,
-	event string,
-	begin BeginMessageContextFunc,
-	handle HandleMessageContextFunc,
-) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.built {
-		return
+	var beginWithFlow func(context.Context, tele.Context, Context) error
+	if begin != nil {
+		beginWithFlow = func(ctx context.Context, c tele.Context, _ Context) error {
+			return begin(ctx, c)
+		}
 	}
-	f.steps = append(f.steps, &Step{
-		name:          name,
-		on:            event,
-		beginMessage:  begin,
-		handleMessage: handle,
-	})
+	f.addStep(name, event, beginWithFlow, handle)
 }
 
 func (f *Flow) addStep(
 	name string,
 	event string,
-	begin BeginContextFunc,
+	begin func(context.Context, tele.Context, Context) error,
 	handle HandleContextFunc,
 ) {
 	f.mu.Lock()
@@ -290,7 +267,7 @@ func (f *Flow) Build() error {
 			return fmt.Errorf("%w: step %q", ErrStepEventEmpty, step.name)
 		}
 
-		if step.handle == nil && step.handleMessage == nil {
+		if step.handle == nil {
 			return fmt.Errorf("%w: step %q", ErrStepHandlerNil, step.name)
 		}
 

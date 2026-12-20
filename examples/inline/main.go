@@ -14,19 +14,15 @@ import (
 	tele "gopkg.in/telebot.v4"
 )
 
-const callbackID = "survey"
-
 func main() {
-	ctx, stop := signal.NotifyContext(
-		context.Background(),
-		os.Interrupt,
-		syscall.SIGTERM,
-	)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	pref := tele.Settings{
-		Token:  os.Getenv("TOKEN"),
-		Poller: &tele.LongPoller{Timeout: 10 * time.Second},
+		Token: os.Getenv("TOKEN"),
+		Poller: &tele.LongPoller{
+			Timeout: 10 * time.Second,
+		},
 	}
 
 	bot, err := tele.NewBot(pref)
@@ -36,7 +32,7 @@ func main() {
 
 	bus := teleflow.NewBus(storage.NewMemory())
 
-	answer := tele.Btn{Unique: callbackID}
+	answer := tele.Btn{Unique: "survey"}
 
 	bot.Handle(&answer, bus.HandleCtx(ctx))
 	bot.Handle("/survey", SurveyHandler(ctx, bus))
@@ -54,23 +50,23 @@ func main() {
 
 // SurveyHandler returns a command handler that builds and starts the survey flow.
 func SurveyHandler(ctx context.Context, bus teleflow.Bus) tele.HandlerFunc {
-	survey := bus.NewFlow(teleflow.FlowConfig{
+	flow := bus.NewFlow(teleflow.FlowConfig{
 		Name:        "survey",
 		Version:     1,
 		IdleTimeout: 15 * time.Minute,
 	})
 
-	survey.Step("notifications", tele.OnCallback,
-		func(c tele.Context) error {
-			return c.EditOrSend("Would you like to receive notifications?", menu(
+	flow.Step("notifications", tele.OnCallback,
+		func(c tele.Context, fc teleflow.Context) error {
+			return fc.EditOrSend(c, "Would you like to receive notifications?", menu(
 				tele.Btn{
 					Text:   "Yes",
-					Unique: callbackID,
+					Unique: "survey",
 					Data:   "yes",
 				},
 				tele.Btn{
 					Text:   "No",
-					Unique: callbackID,
+					Unique: "survey",
 					Data:   "no",
 				},
 			))
@@ -97,17 +93,17 @@ func SurveyHandler(ctx context.Context, bus teleflow.Bus) tele.HandlerFunc {
 		},
 	)
 
-	survey.Step("frequency", tele.OnCallback,
-		func(c tele.Context) error {
-			return c.EditOrSend("How often should we notify you?", menu(
+	flow.Step("frequency", tele.OnCallback,
+		func(c tele.Context, fc teleflow.Context) error {
+			return fc.EditOrSend(c, "How often should we notify you?", menu(
 				tele.Btn{
 					Text:   "Every day",
-					Unique: callbackID,
+					Unique: "survey",
 					Data:   "daily",
 				},
 				tele.Btn{
 					Text:   "Once a week",
-					Unique: callbackID,
+					Unique: "survey",
 					Data:   "weekly",
 				},
 			))
@@ -130,17 +126,17 @@ func SurveyHandler(ctx context.Context, bus teleflow.Bus) tele.HandlerFunc {
 		},
 	)
 
-	survey.Step("confirm", tele.OnCallback,
-		func(c tele.Context) error {
-			return c.EditOrSend("Save these settings?", menu(
+	flow.Step("confirm", tele.OnCallback,
+		func(c tele.Context, fc teleflow.Context) error {
+			return fc.EditOrSend(c, "Save these settings?", menu(
 				tele.Btn{
 					Text:   "Save",
-					Unique: callbackID,
+					Unique: "survey",
 					Data:   "save",
 				},
 				tele.Btn{
 					Text:   "Back",
-					Unique: callbackID,
+					Unique: "survey",
 					Data:   "back",
 				},
 			))
@@ -157,7 +153,7 @@ func SurveyHandler(ctx context.Context, bus teleflow.Bus) tele.HandlerFunc {
 				notifications, _ := fc.GetBool("notifications")
 				frequency, _ := fc.GetString("frequency")
 
-				if err := c.Edit(fmt.Sprintf(
+				if err := fc.Edit(c, fmt.Sprintf(
 					"Settings saved!\n\nNotifications: %t\nFrequency: %s",
 					notifications,
 					frequency,
@@ -173,11 +169,11 @@ func SurveyHandler(ctx context.Context, bus teleflow.Bus) tele.HandlerFunc {
 	)
 
 	return func(c tele.Context) error {
-		if err := survey.Build(); err != nil {
+		if err := flow.Build(); err != nil {
 			return fmt.Errorf("build survey flow: %w", err)
 		}
 
-		return bus.Start(ctx, c, survey)
+		return bus.Start(ctx, c, flow)
 	}
 }
 

@@ -59,8 +59,6 @@ jobs:
             directory: examples/inline
           - name: error_handling
             directory: examples/error_handling
-          - name: redis
-            directory: examples/redis
 
     steps:
       - name: Check out repository

@@ -11,7 +11,7 @@ import (
 type Storage interface {
 	// Get returns the value associated with key.
 	//
-	// A missing or expired key must return an error that matches ErrKeyNotFound with errors.Is.
+	// A missing or expired key must return an error that matches [ErrKeyNotFound] with errors.Is.
 	Get(ctx context.Context, key string) ([]byte, error)
 
 	// Set stores value under key and replaces any existing value.

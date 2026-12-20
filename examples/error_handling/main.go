@@ -18,16 +18,14 @@ import (
 )
 
 func main() {
-	ctx, stop := signal.NotifyContext(
-		context.Background(),
-		os.Interrupt,
-		syscall.SIGTERM,
-	)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	pref := tele.Settings{
-		Token:  os.Getenv("TOKEN"),
-		Poller: &tele.LongPoller{Timeout: 10 * time.Second},
+		Token: os.Getenv("TOKEN"),
+		Poller: &tele.LongPoller{
+			Timeout: 10 * time.Second,
+		},
 		OnError: func(err error, c tele.Context) {
 			if c == nil {
 				log.Printf("handler error: %v", err)
@@ -65,14 +63,14 @@ func main() {
 
 // PaymentHandler returns a command handler that builds and starts the payment flow.
 func PaymentHandler(ctx context.Context, bus teleflow.Bus) tele.HandlerFunc {
-	payment := bus.NewFlow(teleflow.FlowConfig{
+	flow := bus.NewFlow(teleflow.FlowConfig{
 		Name:        "payment",
 		Version:     1,
 		IdleTimeout: 15 * time.Minute,
 	})
 
-	payment.Step("amount", tele.OnText,
-		func(c tele.Context) error {
+	flow.Step("amount", tele.OnText,
+		func(c tele.Context, _ teleflow.Context) error {
 			return c.Send("Enter the payment amount. Use 13 to simulate an internal error.")
 		},
 		func(c tele.Context, fc teleflow.Context) (teleflow.StepResult, error) {
@@ -99,11 +97,11 @@ func PaymentHandler(ctx context.Context, bus teleflow.Bus) tele.HandlerFunc {
 	)
 
 	return func(c tele.Context) error {
-		if err := payment.Build(); err != nil {
+		if err := flow.Build(); err != nil {
 			return fmt.Errorf("build payment flow: %w", err)
 		}
 
-		return bus.Start(ctx, c, payment)
+		return bus.Start(ctx, c, flow)
 	}
 }
 
