@@ -326,7 +326,9 @@ func (b *bus) handle(ctx context.Context, c tele.Context) error {
 	}
 
 	var result StepResult
-	if step.handle != nil {
+	if step.handleMessage != nil {
+		result, err = step.handleMessage(ctx, c, &nativeMessageContext{nativeContext: fc})
+	} else if step.handle != nil {
 		result, err = step.handle(ctx, c, fc)
 	}
 	if err != nil {
@@ -429,6 +431,12 @@ func (b *bus) resumeBegin(
 	if step.begin != nil {
 		err := step.begin(ctx, c)
 		if err != nil {
+			return fmt.Errorf("flow: begin step %q: %w", state.CurrentStep, err)
+		}
+	}
+	if step.beginMessage != nil {
+		fc := &nativeMessageContext{nativeContext: &nativeContext{state: state}}
+		if err := step.beginMessage(ctx, c, fc); err != nil {
 			return fmt.Errorf("flow: begin step %q: %w", state.CurrentStep, err)
 		}
 	}

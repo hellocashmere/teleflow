@@ -81,6 +81,7 @@ type runtimeState struct {
 	LastActivity time.Time                  `json:"last_activity"`
 	LastUpdateID int                        `json:"last_update_id,omitempty"`
 	PendingBegin bool                       `json:"pending_begin,omitempty"`
+	Message      *flowMessage               `json:"message,omitempty"`
 }
 
 func cloneRuntime(src *runtimeState) *runtimeState {
@@ -88,6 +89,10 @@ func cloneRuntime(src *runtimeState) *runtimeState {
 
 	dst.History = append([]string(nil), src.History...)
 	dst.Data = make(map[string]json.RawMessage, len(src.Data))
+	if src.Message != nil {
+		message := *src.Message
+		dst.Message = &message
+	}
 	for k, v := range src.Data {
 		dst.Data[k] = append(json.RawMessage(nil), v...)
 	}
@@ -130,6 +135,16 @@ func decodeRuntime(value []byte) (*runtimeState, error) {
 
 	if state.Data == nil {
 		state.Data = make(map[string]json.RawMessage)
+	}
+	if state.Message != nil {
+		if state.Message.ID == "" {
+			return nil, ErrInvalidRuntimeState
+		}
+		switch state.Message.Kind {
+		case messageKindText, messageKindCaption, messageKindOther:
+		default:
+			return nil, ErrInvalidRuntimeState
+		}
 	}
 
 	for _, value := range state.Data {
@@ -189,6 +204,27 @@ func (f *Flow) StepContext(
 	handle HandleContextFunc,
 ) {
 	f.addStep(name, event, begin, handle)
+}
+
+// StepMessageContext adds a step whose begin and handle callbacks can manage a flow message.
+// Existing Step and StepContext callbacks remain unchanged.
+func (f *Flow) StepMessageContext(
+	name string,
+	event string,
+	begin BeginMessageContextFunc,
+	handle HandleMessageContextFunc,
+) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.built {
+		return
+	}
+	f.steps = append(f.steps, &Step{
+		name:          name,
+		on:            event,
+		beginMessage:  begin,
+		handleMessage: handle,
+	})
 }
 
 func (f *Flow) addStep(
@@ -254,7 +290,7 @@ func (f *Flow) Build() error {
 			return fmt.Errorf("%w: step %q", ErrStepEventEmpty, step.name)
 		}
 
-		if step.handle == nil {
+		if step.handle == nil && step.handleMessage == nil {
 			return fmt.Errorf("%w: step %q", ErrStepHandlerNil, step.name)
 		}
 

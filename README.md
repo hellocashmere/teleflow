@@ -159,6 +159,7 @@ Step callbacks work with two different contexts:
 
 - `tele.Context` contains the current Telegram update and methods such as `Send`, `Edit`, `Text`, `Message`, and `Callback`.
 - `teleflow.Context` contains the current flow state, typed data, metadata, and transition methods.
+- `teleflow.MessageContext` extends the flow context with methods for a bot message retained across updates.
 
 Use `teleflow.Context` to pass data between steps:
 
@@ -189,7 +190,7 @@ Its data changes are persisted only when the callback returns a valid transition
 
 The standard library `context.Context` controls cancellation and deadlines for storage operations and context-aware callbacks.
 It is accepted by `Bus.Start`, `Bus.HandleCtx`, and `Bus.Cancel`, and passed to storage methods.
-Only callbacks registered with `Flow.StepContext` receive it; callbacks registered with `Flow.Step` do not.
+Callbacks registered with `Flow.StepContext` or `Flow.StepMessageContext` receive it; callbacks registered with `Flow.Step` do not.
 Use `Bus.HandleCtx(ctx)` instead of `Bus.Handle` when update handling must observe cancellation or deadlines:
 
 ```go
@@ -221,6 +222,33 @@ flow.StepContext(
 	},
 )
 ```
+
+## Editing a flow message
+
+Use `StepMessageContext` when a later update must edit a bot message shown earlier in the flow:
+
+```go
+flow.StepMessageContext(
+	"link",
+	tele.OnText,
+	func(_ context.Context, c tele.Context, fc teleflow.MessageContext) error {
+		return fc.EditOrSend(c, "Send me a link.")
+	},
+	func(_ context.Context, c tele.Context, fc teleflow.MessageContext) (teleflow.StepResult, error) {
+		link := c.Text()
+		if err := c.Delete(); err != nil {
+			return fc.Stay(), err
+		}
+		return fc.Next(), fc.Edit(c, "Saved: "+link)
+	},
+)
+```
+
+`EditOrSend` edits the remembered message. On first use, it edits the callback's message or sends a new one and remembers its ID. `Edit` always targets that remembered message, even when `c` contains a later text update. When the remembered message contains a photo or other captioned media, editing it with a string changes its caption.
+
+`Send` and `Reply` make their new message the flow's remembered message. `SendAlbum` returns its messages without changing that target. `EditCaption` explicitly edits a caption, `EditOrReply` replies when no message is remembered, and `DeleteMessage` removes the remembered message. Telegram edit failures are returned without sending a replacement message.
+
+The message ID and media kind are persisted with the session. A send that succeeds just before a storage failure can be repeated when the pending begin callback is retried.
 
 ## License
 

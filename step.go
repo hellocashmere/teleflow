@@ -35,12 +35,20 @@ type BeginContextFunc func(context.Context, tele.Context) error
 // HandleContextFunc is the context-aware form of HandleFunc.
 type HandleContextFunc func(context.Context, tele.Context, Context) (StepResult, error)
 
+// BeginMessageContextFunc receives a message-aware flow context when a step begins.
+type BeginMessageContextFunc func(context.Context, tele.Context, MessageContext) error
+
+// HandleMessageContextFunc processes an event with a message-aware flow context.
+type HandleMessageContextFunc func(context.Context, tele.Context, MessageContext) (StepResult, error)
+
 // Step describes a named flow step and the Telebot event it handles.
 type Step struct {
-	name   string
-	on     string
-	begin  BeginContextFunc
-	handle HandleContextFunc
+	name          string
+	on            string
+	begin         BeginContextFunc
+	handle        HandleContextFunc
+	beginMessage  BeginMessageContextFunc
+	handleMessage HandleMessageContextFunc
 }
 
 // Name returns the stable identifier of the step.
