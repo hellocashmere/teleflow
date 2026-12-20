@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strconv"
 	"sync"
 	"time"
@@ -27,12 +28,29 @@ var (
 	ErrInvalidStepResult       = errors.New("flow: invalid step result")
 	ErrStorageNil              = errors.New("flow: storage is nil")
 	ErrTargetStepNotFound      = errors.New("flow: target step not found")
+	ErrBackCallbackRequired    = errors.New("flow: back requires a callback")
+	ErrBackExpectationEmpty    = errors.New("flow: back requires a flow name")
+)
+
+// BackResult describes the outcome of an explicit back navigation request.
+type BackResult uint8
+
+const (
+	BackIgnored BackResult = iota
+	BackMoved
+	BackAtStart
 )
 
 // Bus registers flow definitions and processes their sessions.
 //
 // It coordinates concurrent updates only within one Bus instance.
 type Bus interface {
+	// Back returns to the preceding step of the expected active flow.
+	// At the first step it cancels the session. An empty stepName matches any
+	// step in that flow. A trailing asterisk in
+	// flowName matches a flow-name prefix. Callbacks from another message are ignored.
+	Back(ctx context.Context, c tele.Context, flowName string, stepName string) (BackResult, error)
+
 	// NewFlow creates a mutable flow draft.
 	//
 	// Add steps and call Build before passing the flow to Start.
@@ -130,12 +148,14 @@ func NewBus(store storage.Storage) Bus {
 // Call Build to validate and register it before starting a session.
 func (b *bus) NewFlow(cfg FlowConfig) *Flow {
 	return &Flow{
-		owner:        b,
-		name:         cfg.Name,
-		version:      cfg.Version,
-		idleTimeout:  cfg.IdleTimeout,
-		historyLimit: cfg.HistoryLimit,
-		steps:        []*Step{},
+		owner:          b,
+		name:           cfg.Name,
+		version:        cfg.Version,
+		idleTimeout:    cfg.IdleTimeout,
+		historyLimit:   cfg.HistoryLimit,
+		useFlowMessage: cfg.UseFlowMessage,
+		deleteInput:    cfg.DeleteInput,
+		steps:          []*Step{},
 	}
 }
 
@@ -313,6 +333,11 @@ func (b *bus) handle(ctx context.Context, c tele.Context) error {
 	if event != step.on {
 		return nil
 	}
+	if f.deleteInput && c.Callback() == nil && c.Message() != nil {
+		if err := c.Delete(); err != nil {
+			slog.Warn("flow: delete input", slog.Any("error", err))
+		}
+	}
 
 	working := cloneRuntime(state)
 	fc := &nativeContext{
@@ -322,7 +347,11 @@ func (b *bus) handle(ctx context.Context, c tele.Context) error {
 		canBack: len(working.History) > 1,
 	}
 
-	result, err := step.handle(ctx, c, fc)
+	stepContext := c
+	if f.useFlowMessage {
+		stepContext = rememberedContext{Context: c, flow: fc}
+	}
+	result, err := step.handle(ctx, stepContext, fc)
 	if err != nil {
 		return fmt.Errorf("flow: step %q: %w", state.CurrentStep, err)
 	}
@@ -424,7 +453,11 @@ func (b *bus) resumeBegin(
 			depth:   len(state.History),
 			canBack: len(state.History) > 1,
 		}
-		if err := step.begin(ctx, c, fc); err != nil {
+		stepContext := c
+		if f.useFlowMessage {
+			stepContext = rememberedContext{Context: c, flow: fc}
+		}
+		if err := step.begin(ctx, stepContext, fc); err != nil {
 			return fmt.Errorf("flow: begin step %q: %w", state.CurrentStep, err)
 		}
 	}

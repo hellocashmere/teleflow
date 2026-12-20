@@ -48,6 +48,14 @@ type FlowConfig struct {
 	// HistoryLimit controls how many step names are retained for Back.
 	// Zero uses DefaultHistoryLimit, while a negative value is invalid.
 	HistoryLimit int
+
+	// UseFlowMessage makes context Edit, EditCaption, EditOrSend, and
+	// EditOrReply target the message remembered by this flow.
+	UseFlowMessage bool
+
+	// DeleteInput removes a matching user message before its step handler runs.
+	// A Telegram deletion failure is logged and does not block the handler.
+	DeleteInput bool
 }
 
 // Flow describes a versioned flow definition.
@@ -60,8 +68,10 @@ type Flow struct {
 	name    string
 	version uint
 
-	idleTimeout  time.Duration
-	historyLimit int
+	idleTimeout    time.Duration
+	historyLimit   int
+	useFlowMessage bool
+	deleteInput    bool
 
 	steps     []*Step
 	byName    map[string]*Step
@@ -202,6 +212,18 @@ func (f *Flow) StepContext(
 		}
 	}
 	f.addStep(name, event, beginWithFlow, handle)
+}
+
+// StepContextFlow appends a step whose callbacks receive both the operation
+// context and flow context. Use it when the begin callback edits the remembered
+// flow message or needs session data.
+func (f *Flow) StepContextFlow(
+	name string,
+	event string,
+	begin func(context.Context, tele.Context, Context) error,
+	handle HandleContextFunc,
+) {
+	f.addStep(name, event, begin, handle)
 }
 
 func (f *Flow) addStep(

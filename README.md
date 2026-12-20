@@ -11,6 +11,7 @@
 - [Getting Started](#getting-started)
 - [Context](#context)
 - [Messages](#messages)
+- [Single-message forms](#single-message-forms)
 - [License](#license)
 
 ## Overview
@@ -87,6 +88,22 @@ func GreetingHandler(ctx context.Context, bus teleflow.Bus) tele.HandlerFunc {
 
 `Step` callbacks use `tele.Context` for the Telegram update and `teleflow.Context` for flow state. Both its begin and handle callbacks receive the flow context.
 `StepContext` callbacks also receive the standard library `context.Context` for cancellation and deadlines; its begin callback does not receive the flow context.
+`StepContextFlow` passes both contexts to its begin callback when the prompt needs saved flow data.
+
+## Single-message forms
+
+Set `UseFlowMessage` to make `c.Edit`, `c.EditCaption`, `c.EditOrSend`, and `c.EditOrReply` in step callbacks target the message remembered by the flow. Set `DeleteInput` to remove matching user messages before the handler runs. Keep `DeleteInput` off for conversations whose messages must remain visible.
+
+```go
+flow := bus.NewFlow(teleflow.FlowConfig{
+	Name:           "profile_link",
+	Version:        1,
+	UseFlowMessage: true,
+	DeleteInput:    true,
+})
+```
+
+Register a Back button callback with `bus.Back(ctx, c, "profile_link", "")`. It ignores callbacks for another flow or message. `BackMoved` means the previous step has been rendered; `BackAtStart` means the first-step session was canceled and the caller should render the parent menu. An empty step name accepts any current step. A flow name ending in `*` matches a prefix.
 
 - `tele.Context` contains the current Telegram update and methods such as `Send`, `Edit`, `Text`, `Message`, and `Callback`.
 - `teleflow.Context` contains the current flow state, typed data, transition methods, and operations on a bot message retained across updates.
