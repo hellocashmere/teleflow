@@ -218,18 +218,6 @@ func (f *Flow) StepContext(
 	f.addStep(name, event, beginWithFlow, handle)
 }
 
-// StepContextFlow appends a step whose callbacks receive both the operation
-// context and flow context. Use it when the begin callback edits the remembered
-// flow message or needs session data.
-func (f *Flow) StepContextFlow(
-	name string,
-	event string,
-	begin func(context.Context, tele.Context, Context) error,
-	handle HandleContextFunc,
-) {
-	f.addStep(name, event, begin, handle)
-}
-
 func (f *Flow) addStep(
 	name string,
 	event string,

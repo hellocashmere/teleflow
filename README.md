@@ -88,7 +88,6 @@ func GreetingHandler(ctx context.Context, bus teleflow.Bus) tele.HandlerFunc {
 
 `Step` callbacks use `tele.Context` for the Telegram update and `teleflow.Context` for flow state. Both its begin and handle callbacks receive the flow context.
 `StepContext` callbacks also receive the standard library `context.Context` for cancellation and deadlines; its begin callback does not receive the flow context.
-`StepContextFlow` passes both contexts to its begin callback when the prompt needs saved flow data.
 
 ## Single-message forms
 
