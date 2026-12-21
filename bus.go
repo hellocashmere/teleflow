@@ -154,7 +154,7 @@ func (b *bus) NewFlow(cfg FlowConfig) *Flow {
 		idleTimeout:    cfg.IdleTimeout,
 		historyLimit:   cfg.HistoryLimit,
 		useFlowMessage: cfg.UseFlowMessage,
-		deleteInput:    cfg.DeleteInput,
+		deleteMessages: cfg.DeleteMessages || cfg.DeleteInput,
 		steps:          []*Step{},
 	}
 }
@@ -333,9 +333,9 @@ func (b *bus) handle(ctx context.Context, c tele.Context) error {
 	if event != step.on {
 		return nil
 	}
-	if f.deleteInput && c.Callback() == nil && c.Message() != nil {
+	if f.deleteMessages && c.Callback() == nil && c.Message() != nil {
 		if err := c.Delete(); err != nil {
-			slog.Warn("flow: delete input", slog.Any("error", err))
+			slog.Warn("flow: delete message", slog.Any("error", err))
 		}
 	}
 
@@ -349,7 +349,7 @@ func (b *bus) handle(ctx context.Context, c tele.Context) error {
 
 	stepContext := c
 	if f.useFlowMessage {
-		stepContext = rememberedContext{Context: c, flow: fc}
+		stepContext = messageContext{Context: c, flow: fc}
 	}
 	result, err := step.handle(ctx, stepContext, fc)
 	if err != nil {
@@ -455,7 +455,7 @@ func (b *bus) resumeBegin(
 		}
 		stepContext := c
 		if f.useFlowMessage {
-			stepContext = rememberedContext{Context: c, flow: fc}
+			stepContext = messageContext{Context: c, flow: fc}
 		}
 		if err := step.begin(ctx, stepContext, fc); err != nil {
 			return fmt.Errorf("flow: begin step %q: %w", state.CurrentStep, err)

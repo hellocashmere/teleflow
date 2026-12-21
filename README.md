@@ -92,14 +92,14 @@ func GreetingHandler(ctx context.Context, bus teleflow.Bus) tele.HandlerFunc {
 
 ## Single-message forms
 
-Set `UseFlowMessage` to make `c.Edit`, `c.EditCaption`, `c.EditOrSend`, and `c.EditOrReply` in step callbacks target the message remembered by the flow. Set `DeleteInput` to remove matching user messages before the handler runs. Keep `DeleteInput` off for conversations whose messages must remain visible.
+Set `UseFlowMessage` to make `c.Send` and `c.Reply` remember the sent message and make `c.Edit`, `c.EditCaption`, `c.EditOrSend`, and `c.EditOrReply` target it. When disabled, the original Telebot context is passed to callbacks. Set `DeleteMessages` to remove matching incoming messages before the handler runs. `DeleteInput` remains as a deprecated alias.
 
 ```go
 flow := bus.NewFlow(teleflow.FlowConfig{
 	Name:           "profile_link",
 	Version:        1,
 	UseFlowMessage: true,
-	DeleteInput:    true,
+	DeleteMessages: true,
 })
 ```
 
@@ -172,28 +172,34 @@ flow.StepContext(
 
 ## Messages
 
-The begin callback of `Step` can create or edit the flow message using the same `teleflow.Context` as its handle callback:
+The begin callback of `Step` can create or edit the flow message using Telebot message methods. Enable `UseFlowMessage` to track and edit one flow message:
 
 ```go
+flow := bus.NewFlow(teleflow.FlowConfig{
+	Name:           "link",
+	Version:        1,
+	UseFlowMessage: true,
+})
+
 flow.Step(
 	"link",
 	tele.OnText,
 	func(c tele.Context, fc teleflow.Context) error {
-		return fc.EditOrSend(c, "Send me a link.")
+		return c.EditOrSend("Send me a link.")
 	},
 	func(c tele.Context, fc teleflow.Context) (teleflow.StepResult, error) {
 		link := c.Text()
 		if err := c.Delete(); err != nil {
 			return fc.Stay(), err
 		}
-		return fc.Next(), fc.Edit(c, "Saved: "+link)
+		return fc.Next(), c.Edit("Saved: "+link)
 	},
 )
 ```
 
-`EditOrSend` edits the remembered message. On first use, it edits the callback's message or sends a new one and remembers its ID. `Edit` always targets that remembered message, even when `c` contains a later text update. When the remembered message contains a photo or other captioned media, editing it with a string changes its caption.
+With `UseFlowMessage` enabled, `EditOrSend` edits the remembered message. On first use, it edits the callback's message or sends a new one and remembers its ID. `Edit` targets that remembered message even when `c` contains a later text update. When the remembered message contains a photo or other captioned media, editing it with a string changes its caption.
 
-`Send` and `Reply` make their new message the flow's remembered message. `SendAlbum` returns its messages without changing that target. `EditCaption` explicitly edits a caption, `EditOrReply` replies when no message is remembered, and `DeleteMessage` removes the remembered message. Telegram edit failures are returned without sending a replacement message.
+With `UseFlowMessage` enabled, `c.Send` and `c.Reply` make their new message the flow's remembered message. `c.SendAlbum` does not change that target, and `c.Delete` still deletes the current update's message. With the option disabled, Telebot methods keep their native behavior. `teleflow.Context` message operations remain available for existing code. Telegram edit failures are returned without sending a replacement message.
 
 The message ID and caption flag are persisted with the session. A send that succeeds just before a storage failure can be repeated when the pending begin callback is retried.
 

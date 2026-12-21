@@ -49,12 +49,16 @@ type FlowConfig struct {
 	// Zero uses DefaultHistoryLimit, while a negative value is invalid.
 	HistoryLimit int
 
-	// UseFlowMessage makes context Edit, EditCaption, EditOrSend, and
-	// EditOrReply target the message remembered by this flow.
+	// UseFlowMessage makes context Send and Reply remember their message, and
+	// makes context edit methods target the remembered message. When disabled,
+	// step callbacks receive the original Telebot context.
 	UseFlowMessage bool
 
-	// DeleteInput removes a matching user message before its step handler runs.
+	// DeleteMessages removes a matching incoming message before its step handler runs.
 	// A Telegram deletion failure is logged and does not block the handler.
+	DeleteMessages bool
+
+	// Deprecated: use DeleteMessages.
 	DeleteInput bool
 }
 
@@ -71,7 +75,7 @@ type Flow struct {
 	idleTimeout    time.Duration
 	historyLimit   int
 	useFlowMessage bool
-	deleteInput    bool
+	deleteMessages bool
 
 	steps     []*Step
 	byName    map[string]*Step

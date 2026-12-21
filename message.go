@@ -20,6 +20,64 @@ type Message struct {
 	HasCaption bool `json:"has_caption,omitempty"`
 }
 
+// messageContext tracks the flow message while retaining Telebot behavior.
+type messageContext struct {
+	tele.Context
+	flow *nativeContext
+}
+
+func (c messageContext) Send(what interface{}, opts ...interface{}) error {
+	return c.flow.Send(c.Context, what, opts...)
+}
+
+func (c messageContext) Reply(what interface{}, opts ...interface{}) error {
+	return c.flow.Reply(c.Context, what, opts...)
+}
+
+func (c messageContext) Edit(what interface{}, opts ...interface{}) error {
+	if c.flow.state.Message != nil {
+		return c.flow.Edit(c.Context, what, opts...)
+	}
+
+	if err := c.Context.Edit(what, opts...); err != nil {
+		return err
+	}
+	c.flow.rememberCurrentTarget(c.Context, what, messageHasCaption(c.Context.Message()))
+	return nil
+}
+
+func (c messageContext) EditCaption(caption string, opts ...interface{}) error {
+	if c.flow.state.Message != nil {
+		return c.flow.EditCaption(c.Context, caption, opts...)
+	}
+
+	if err := c.Context.EditCaption(caption, opts...); err != nil {
+		return err
+	}
+	c.flow.rememberCurrentTarget(c.Context, caption, true)
+	return nil
+}
+
+func (c messageContext) EditOrSend(what interface{}, opts ...interface{}) error {
+	return c.flow.EditOrSend(c.Context, what, opts...)
+}
+
+func (c messageContext) EditOrReply(what interface{}, opts ...interface{}) error {
+	if c.flow.state.Message != nil {
+		return c.flow.Edit(c.Context, what, opts...)
+	}
+
+	err := c.Context.Edit(what, opts...)
+	if err == nil {
+		c.flow.rememberCurrentTarget(c.Context, what, messageHasCaption(c.Context.Message()))
+		return nil
+	}
+	if err != tele.ErrBadContext {
+		return err
+	}
+	return c.flow.Reply(c.Context, what, opts...)
+}
+
 // Send sends a message to the current recipient and remembers it as the flow message.
 // The telebot context supplies the bot, recipient, and message thread.
 func (fc *nativeContext) Send(c tele.Context, what interface{}, opts ...interface{}) error {
@@ -147,6 +205,36 @@ func (fc *nativeContext) EditOrReply(c tele.Context, what interface{}, opts ...i
 		return fc.Edit(c, what, opts...)
 	}
 	return fc.Reply(c, what, opts...)
+}
+
+func (fc *nativeContext) rememberCurrentTarget(c tele.Context, what interface{}, hasCaption bool) {
+	if callback := c.Callback(); callback != nil {
+		if !callback.IsInline() && callback.Message == nil {
+			return
+		}
+		id, chatID := callback.MessageSig()
+		if id == "" {
+			return
+		}
+		fc.state.Message = &Message{
+			StoredMessage: tele.StoredMessage{MessageID: id, ChatID: chatID},
+			HasCaption:    captionAfterEdit(hasCaption, what),
+		}
+		return
+	}
+
+	inline := c.InlineResult()
+	if inline == nil {
+		return
+	}
+	id, chatID := inline.MessageSig()
+	if id == "" {
+		return
+	}
+	fc.state.Message = &Message{
+		StoredMessage: tele.StoredMessage{MessageID: id, ChatID: chatID},
+		HasCaption:    captionAfterEdit(false, what),
+	}
 }
 
 // SendAlbum sends an album to the current recipient without changing the remembered flow message.
